@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as LocalAuthentication from "expo-local-authentication";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/src/store/auth";
-import { loginUser } from "@/src/api/client";
+import { loginUser, type LoginError } from "@/src/api/client";
 import { useTheme, glow, type Palette } from "@/src/theme";
 
 export default function LoginScreen() {
@@ -23,6 +23,9 @@ export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Enrolment is a wait, not a failure · kept separate from `error` so it is
+  // not shown in red with a shake, which a field user reads as "wrong password".
+  const [pending, setPending] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [pwdVisible, setPwdVisible] = useState(false);
   const [emailFocus, setEmailFocus] = useState(false);
@@ -47,14 +50,24 @@ export default function LoginScreen() {
       return;
     }
     setError(null);
+    setPending(null);
     setLoading(true);
     try {
       const { token, user } = await loginUser(email.trim(), password);
       await signIn(token, user);
       router.replace("/(tabs)");
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Invalid credentials. Try again.");
-      shake();
+      const status = (e as LoginError)?.deviceStatus;
+      if (status === "PENDING") {
+        setPending(
+          e instanceof Error
+            ? e.message
+            : "This device is awaiting approval from the control room."
+        );
+      } else {
+        setError(e instanceof Error ? e.message : "Invalid credentials. Try again.");
+        shake();
+      }
     } finally {
       setLoading(false);
     }
@@ -108,6 +121,16 @@ export default function LoginScreen() {
               <Ionicons name="alert-circle" size={16} color={c.red} />
               <Text style={s.errorText}>{error}</Text>
             </Animated.View>
+          )}
+
+          {pending && (
+            <View style={s.pendingBox}>
+              <Ionicons name="time-outline" size={18} color={c.orange} />
+              <View style={s.pendingCopy}>
+                <Text style={s.pendingTitle}>Awaiting device approval</Text>
+                <Text style={s.pendingText}>{pending}</Text>
+              </View>
+            </View>
           )}
 
           <View style={[s.inputRow, emailFocus && s.inputRowFocused]}>
@@ -198,6 +221,16 @@ const makeStyles = (c: Palette) => StyleSheet.create({
     borderRadius: 12, padding: 13, marginBottom: 20,
   },
   errorText: { color: c.red, fontSize: 13, fontWeight: "600", flex: 1 },
+
+  pendingBox: {
+    flexDirection: "row", alignItems: "flex-start", gap: 10,
+    backgroundColor: c.isDark ? "rgba(234,88,12,0.12)" : "#fff7ed",
+    borderWidth: 1, borderColor: c.isDark ? "rgba(234,88,12,0.4)" : "#fed7aa",
+    borderRadius: 12, padding: 14, marginBottom: 20,
+  },
+  pendingCopy: { flex: 1, gap: 3 },
+  pendingTitle: { color: c.orange, fontSize: 13, fontWeight: "800", letterSpacing: 0.2 },
+  pendingText: { color: c.muted, fontSize: 12.5, lineHeight: 18 },
 
   inputRow: {
     flexDirection: "row", alignItems: "center",

@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { getItem, setItem, deleteItem } from "@/src/lib/storage";
 import { enqueue, flush, queuedCount, type QueuedItem, type SendResult } from "@/src/lib/queue";
+import { getFingerprint } from "@/src/lib/device";
 
 const BASE_URL = (Constants.expoConfig?.extra?.API_BASE_URL as string) ?? "http://localhost:3001";
 const MOCK     = (Constants.expoConfig?.extra?.MOCK_MODE as boolean) ?? true;
@@ -19,18 +20,31 @@ const MOCK_USER = {
 
 // ── Auth + authenticated fetch ─────────────────────────────────────────────────
 
+/** Login failure carrying the device enrolment status, when the server supplied one. */
+export type LoginError = Error & { deviceStatus?: "PENDING" | "REJECTED" | "REVOKED" };
+
 export async function loginUser(email: string, password: string) {
   if (MOCK) {
     if (!email || !password) throw new Error("Invalid credentials");
     return { token: "mock-jwt-token", user: MOCK_USER };
   }
+  // The handset is identified on every sign-in. RenWatch only issues tokens to
+  // a device an administrator has approved, so a correct password on an unknown
+  // phone comes back as 403 with a pending status rather than a session.
+  const device = await getFingerprint();
   const res = await fetch(`${BASE_URL}/api/auth/mobile`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, device }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error ?? "Login failed");
+  if (!res.ok) {
+    const err = new Error(data.error ?? "Login failed") as LoginError;
+    // Surfaced so the login screen can explain the wait instead of showing a
+    // generic failure, which reads as "wrong password" to a field user.
+    if (res.status === 403 && data.deviceStatus) err.deviceStatus = data.deviceStatus;
+    throw err;
+  }
   // Keep the long-lived refresh token so the short-lived access token can be
   // renewed silently (no forced re-login). See authFetch below.
   if (data.refreshToken) await setItem(REFRESH_KEY, data.refreshToken);
